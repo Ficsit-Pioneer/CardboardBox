@@ -54,6 +54,7 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .login form { display: grid; gap: 10px; margin-top: 14px; }
 .check { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
 
+[hidden] { display: none !important; }
 .layout { display: grid; grid-template-columns: 300px 1fr; gap: 16px; align-items: start; }
 .list-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .list-head h2 { font-size: 16px; }
@@ -71,6 +72,7 @@ main { padding: 18px; max-width: 1400px; margin: 0 auto; }
 .detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .detail-head h1 { font-size: 22px; overflow-wrap: anywhere; }
 .note { background: var(--accent-soft); color: var(--accent-dark); border-radius: 8px; padding: 8px 12px; margin: 0; }
+.warn-note { margin-bottom: 14px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .tile { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }

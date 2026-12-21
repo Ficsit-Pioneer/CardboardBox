@@ -16,10 +16,16 @@ namespace CardboardBox.Core
     public class MinecraftServer
     {
         private static readonly Regex Ansi = new Regex(@"\x1B\[[0-9;?]*[ -/]*[@-~]", RegexOptions.Compiled);
-        private static readonly Regex Done = new Regex(@"\]: Done \(\d", RegexOptions.Compiled);
-        private static readonly Regex Joined = new Regex(@"\]: ([A-Za-z0-9_.]{1,17}) joined the game$", RegexOptions.Compiled);
-        private static readonly Regex Left = new Regex(@"\]: ([A-Za-z0-9_.]{1,17}) left the game$", RegexOptions.Compiled);
-        private static readonly Regex ListLine = new Regex(@"There are (\d+) of a max of (\d+) players online:?\s*(.*)$", RegexOptions.Compiled);
+        // A line the server logged itself: "[12:00:00 INFO]: msg" (Paper), "[12:00:00] [Server thread/INFO]: msg"
+        // (vanilla, Fabric) or "[12:00:00] [Server thread/INFO] [minecraft/DedicatedServer]: msg" (Forge, NeoForge).
+        // Players' chat and commands only ever appear inside msg, so the patterns below match msg from its start.
+        private static readonly Regex LogLine = new Regex(@"^(\[[^\]]*\](?: \[[^\]]*\])*): (.*)$", RegexOptions.Compiled);
+        private static readonly Regex Done = new Regex(@"^Done \(\d", RegexOptions.Compiled);
+        private static readonly Regex Joined = new Regex(@"^([A-Za-z0-9_.]{1,17}) joined the game$", RegexOptions.Compiled);
+        private static readonly Regex Left = new Regex(@"^([A-Za-z0-9_.]{1,17}) left the game$", RegexOptions.Compiled);
+        private static readonly Regex ListLine = new Regex(@"^There are (\d{1,6}) of a max of (\d{1,6}) players online:?\s*(.*)$", RegexOptions.Compiled);
+        private static readonly Regex SayFromPlayer = new Regex(@"^\[[A-Za-z0-9_.]{1,17}\] ", RegexOptions.Compiled);
+        private static readonly Regex SignalingAddress = new Regex(@"Players can join at https?://([A-Za-z0-9.-]{1,253})", RegexOptions.Compiled);
 
         private readonly object _gate = new object();
         private readonly HashSet<string> _players = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -125,7 +131,8 @@ namespace CardboardBox.Core
             lock (_gate)
             {
                 if (_stdin == null || !IsAlive) return false;
-                try { _stdin.WriteLine(command.Trim().TrimStart('/')); return true; }
+                // Always exactly one command: a line break inside would start a second one.
+                try { _stdin.WriteLine(command.Replace('\r', ' ').Replace('\n', ' ').Trim().TrimStart('/')); return true; }
                 catch (Exception ex) { Log.WriteFileOnly("send command failed: " + ex.Message); return false; }
             }
         }
@@ -188,27 +195,37 @@ namespace CardboardBox.Core
         private void HandleLine(string line)
         {
             if (line == null) return;
-            line = Ansi.Replace(line, "");
+            // Players decide what some lines say (chat), so nothing in here may ever crash CardboardBox.
+            try { ReadLine(Ansi.Replace(line, "")); }
+            catch (Exception ex) { Log.WriteFileOnly("ERROR reading a server line failed: " + ex); }
+        }
+
+        private void ReadLine(string line)
+        {
             try { OutputLine?.Invoke(line); } catch { }
 
-            if (Status == ServerStatus.Starting && Done.IsMatch(line)) SetStatus(ServerStatus.Running);
-            if (_stopRequested && (line.Contains("]: Stopping server") || line.Contains("Stopping the server"))) _stopAcknowledged = true;
-
-            Match m;
-            bool changed = false;
-            if ((m = Joined.Match(line)).Success) { lock (_gate) changed = _players.Add(m.Groups[1].Value); }
-            else if ((m = Left.Match(line)).Success) { lock (_gate) changed = _players.Remove(m.Groups[1].Value); }
-            else if ((m = ListLine.Match(line)).Success)
+            var msg = ServerMessage(line);
+            if (msg != null)
             {
-                ListedMaxPlayers = int.Parse(m.Groups[2].Value);
-                lock (_gate)
+                if (Status == ServerStatus.Starting && Done.IsMatch(msg)) SetStatus(ServerStatus.Running);
+                if (_stopRequested && (msg.StartsWith("Stopping server") || msg.StartsWith("Stopping the server"))) _stopAcknowledged = true;
+
+                Match m;
+                bool changed = false;
+                if ((m = Joined.Match(msg)).Success) { lock (_gate) changed = _players.Add(m.Groups[1].Value); }
+                else if ((m = Left.Match(msg)).Success) { lock (_gate) changed = _players.Remove(m.Groups[1].Value); }
+                else if ((m = ListLine.Match(msg)).Success)
                 {
-                    _players.Clear();
-                    foreach (var name in m.Groups[3].Value.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)) _players.Add(name);
+                    ListedMaxPlayers = int.Parse(m.Groups[2].Value); // at most 6 digits
+                    lock (_gate)
+                    {
+                        _players.Clear();
+                        foreach (var name in m.Groups[3].Value.Split(new[] { ',', ' ' }, StringSplitOptions.RemoveEmptyEntries)) _players.Add(name);
+                    }
+                    changed = true;
                 }
-                changed = true;
+                if (changed) PlayersChanged?.Invoke();
             }
-            if (changed) PlayersChanged?.Invoke();
 
             var problem = DiagnoseLine(line);
             if (problem != null && problem != LastProblem)
@@ -218,9 +235,44 @@ namespace CardboardBox.Core
             }
         }
 
+        /// <summary>
+        /// The message of a line the server logged ("Done (3.2s)!", "Steve joined the game"...), or null
+        /// for anything else (e.g. Java's own errors). Chat stays inside the message ("&lt;Steve&gt; hi").
+        /// </summary>
+        public static string ServerMessage(string line)
+        {
+            if (line == null) return null;
+            var m = LogLine.Match(line);
+            return m.Success ? m.Groups[2].Value : null;
+        }
+
+        /// <summary>True if a player wrote (part of) this message: chat, /me, /say or a logged command.</summary>
+        public static bool IsPlayerText(string message) =>
+            message.StartsWith("<") || message.StartsWith("[Not Secure]") || message.StartsWith("* ") ||
+            SayFromPlayer.IsMatch(message) || message.Contains(" issued server command: ");
+
+        /// <summary>
+        /// The address GeyserMC's signaling service gave this server, if Geyser itself logged this line
+        /// ("[Geyser-Spigot] Registered with the external signaling service. Players can join at https://...").
+        /// </summary>
+        public static string ParseSignalingAddress(string line)
+        {
+            if (line == null) return null;
+            var m = LogLine.Match(line);
+            if (!m.Success) return null;
+            var prefix = m.Groups[1].Value;
+            var msg = m.Groups[2].Value;
+            // Player names can't contain "-", so "[Geyser-" can only come from Geyser.
+            if (!msg.StartsWith("[Geyser-") && prefix.IndexOf("Geyser", StringComparison.OrdinalIgnoreCase) < 0) return null;
+            var a = SignalingAddress.Match(msg);
+            return a.Success ? a.Groups[1].Value : null;
+        }
+
         /// <summary>Recognises common server errors and explains them in plain English.</summary>
         public static string DiagnoseLine(string line)
         {
+            var msg = ServerMessage(line);
+            if (msg != null && IsPlayerText(msg)) return null; // players can type anything
             if (line.Contains("You need to agree to the EULA"))
                 return "The Minecraft EULA hasn't been accepted. Press Start again and agree to it.";
             if (line.Contains("FAILED TO BIND TO PORT") || line.Contains("Address already in use"))

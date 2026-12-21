@@ -50,7 +50,11 @@ namespace CardboardBox.Core
             {
                 // Make the server write everything to disk and pause saving while we copy.
                 var saved = new TaskCompletionSource<bool>();
-                Action<string> watcher = line => { if (line.Contains("Saved the game") || line.Contains("Automatic saving is now disabled")) saved.TrySetResult(true); };
+                Action<string> watcher = line =>
+                {
+                    var msg = MinecraftServer.ServerMessage(line); // not chat that says the same
+                    if (msg != null && (msg.StartsWith("Saved the game") || msg.StartsWith("Automatic saving is now disabled"))) saved.TrySetResult(true);
+                };
                 server.OutputLine += watcher;
                 server.SendCommand("save-off");
                 server.SendCommand("save-all flush");

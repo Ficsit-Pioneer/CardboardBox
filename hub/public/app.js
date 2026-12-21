@@ -57,6 +57,7 @@
         clearInterval(pingTimer);
         pingTimer = setInterval(() => { if (ws.readyState === WebSocket.OPEN) ws.send("ping"); }, 30000);
         if (selected) sendMsg({ t: "watch", id: selected });
+        $("weakKey").hidden = !msg.weakKey;
         break;
       case "denied":
         authed = false;

@@ -155,7 +155,7 @@ To push a change immediately, your friend can press **Check GitHub now**.
   "plugins": [                         // plugins or mods ("mods" works as a name for this list too)
     "luckperms",                                  // Modrinth project name: the right version is picked automatically
     { "modrinth": "chunky" },                     // same thing, long form
-    { "url": "https://example.com/Thing.jar",     // any direct download link
+    { "url": "https://example.com/Thing.jar",     // any direct https:// download link
       "file": "Thing.jar", "sha256": "optional" }
   ]
 }
@@ -208,16 +208,21 @@ npm install
 npx wrangler secret put ADMIN_KEY
 ```
 
-Type a long password when asked, then sign in on the panel with it. Run the last command again any time to change it.
+Type a long password when asked (16 characters or more; the panel warns you if it's shorter), then sign in on the
+panel with it. Run the last command again any time to change it.
 
 How it works and what your friends see:
 
 - Each CardboardBox connects *out* to the hub (`hub/`, a free Cloudflare Worker on your account), so nobody needs
   port forwarding. Servers send their status every minute, or every 5 seconds while you have the panel open.
-- The hub's address is `"adminHub"` in `cardboardbox.json`. Remove it to switch the panel off for everyone.
+- The hub's address is `"adminHub"` in `cardboardbox.json` and must start with `https://`. Remove it to switch the
+  panel off for everyone.
 - On a friend's PC the sidebar shows **Owner's admin panel: connected**, every action you take appears in their
   Console, and **Server Settings → Server owner's admin panel** lets them switch it off or change the name you see.
 - The panel can only control the Minecraft server. It can't see or change anything else on anyone's PC.
+- The hub's address is public, so it guards itself: 10 wrong passwords from one network lock that network out for
+  15 minutes, one network can add at most 5 new servers a day, and a full list (100 servers) makes room by dropping
+  servers that have been offline for over a month. Everything a server sends is checked before the panel shows it.
 - To update the hub after changing `hub/`: `cd hub`, then `npx wrangler deploy`.
 
 ### Releasing a new version of the app
@@ -259,6 +264,7 @@ enough, forward the three ports above to this PC. playit.gg's Bedrock tunnel onl
 | A friend gets "Outdated client" / "Outdated server" | Their game version doesn't match the server. Pick that version in their Minecraft Launcher (Installations). |
 | "Minecraft can't move a world back to ..." | Worlds can only go to the same or a newer version. Pick that version, or use **Start a new world** in Server Settings. |
 | A mod or plugin won't install | It may not exist yet for your server type and version. The Console page says which one; the server starts without it. |
+| A friend's server doesn't show up in your admin panel | Their **Server Settings → Server owner's admin panel** says why. "Isn't taking new servers right now" means too many new servers joined from their network today, or your list is full (Forget old servers); it retries by itself. |
 | playit.gg says the key was rejected | The agent was removed on playit.gg. On **Server Settings**, press **Set up again...**. |
 | Server crashes with "ran out of memory" | Raise RAM in Server Settings, or remove heavy plugins/mods. |
 | Something else | Open the **Console** page. The full log is in `C:\Users\<you>\CardboardBox\logs`. |

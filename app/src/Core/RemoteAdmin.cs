@@ -51,9 +51,18 @@ namespace CardboardBox.Core
             {
                 var env = Environment.GetEnvironmentVariable("CARDBOARDBOX_HUB");
                 var url = string.IsNullOrWhiteSpace(env) ? _c.Manifest.AdminHub : env;
-                return string.IsNullOrWhiteSpace(url) ? null : url.Trim().TrimEnd('/');
+                if (string.IsNullOrWhiteSpace(url)) return null;
+                url = url.Trim().TrimEnd('/');
+                // The connection carries console commands, so it must be encrypted (plain http only for a hub on this PC).
+                if (!Uri.TryCreate(ToWebSocketUrl(url), UriKind.Absolute, out var uri) ||
+                    !(uri.Scheme == "wss" || (uri.Scheme == "ws" && uri.IsLoopback))) return null;
+                return url;
             }
         }
+
+        /// <summary>True if cardboardbox.json names a hub CardboardBox refuses (not https).</summary>
+        public bool HubRefused => HubUrl == null && !string.IsNullOrWhiteSpace(_c.Manifest.AdminHub) &&
+                                  string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CARDBOARDBOX_HUB"));
 
         public bool Available => HubUrl != null;
 
@@ -64,7 +73,8 @@ namespace CardboardBox.Core
             if (want == null)
             {
                 if (_runningFor != null) Stop();
-                SetState(HubUrl == null ? "Not set up by the server owner" : "Off");
+                SetState(HubRefused ? "Off - the owner's admin panel address must start with https://"
+                    : HubUrl == null ? "Not set up by the server owner" : "Off");
                 return;
             }
             if (want == _runningFor) return;
@@ -149,7 +159,7 @@ namespace CardboardBox.Core
                     _c.Settings.Save();
                 }
                 if ((DateTime.UtcNow - started).TotalMinutes > 2) delay = 5; // it was working; retry quickly
-                SetState(closeCode == 4029 ? "The owner's admin panel is full"
+                SetState(closeCode == 4029 ? "The owner's admin panel isn't taking new servers right now - retrying later"
                     : "Can't reach the owner's admin panel" + (_lastError != null ? " (" + _lastError + ")" : "") + " - retrying");
                 if (_wasConnected) { Log.Warn("Lost the connection to the server owner's admin panel - reconnecting."); _wasConnected = false; }
                 try { await Task.Delay(TimeSpan.FromSeconds(closeCode == 4029 ? 600 : delay), token).ConfigureAwait(false); } catch { break; }

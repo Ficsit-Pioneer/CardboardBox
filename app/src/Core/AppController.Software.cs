@@ -257,16 +257,12 @@ namespace CardboardBox.Core
                 Log.Success("Bedrock players on the same Wi-Fi can join at " + LocalIp + " port " + GeyserConfig.BedrockPort + ".");
         }
 
-        private static readonly System.Text.RegularExpressions.Regex SignalingAddress =
-            new System.Text.RegularExpressions.Regex(@"Players can join at https?://([A-Za-z0-9.-]+)", System.Text.RegularExpressions.RegexOptions.Compiled);
-
         /// <summary>Geyser prints the address GeyserMC's signaling service gave this server; show it on the Dashboard.</summary>
         private void WatchGeyserOutput(string line)
         {
             if (line.IndexOf("Players can join at", StringComparison.Ordinal) < 0) return;
-            var m = SignalingAddress.Match(line);
-            if (!m.Success) return;
-            var host = m.Groups[1].Value;
+            var host = MinecraftServer.ParseSignalingAddress(line); // null for chat that only looks like it
+            if (host == null) return;
             _ui.Post(_ =>
             {
                 if (Settings.BedrockInternetAddress != host)

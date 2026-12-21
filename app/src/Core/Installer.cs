@@ -157,6 +157,9 @@ namespace CardboardBox.Core
             if (!string.IsNullOrWhiteSpace(spec.Modrinth)) return ResolveModrinthAsync(spec.Modrinth.Trim(), sw, mcVersion);
 
             var url = spec.Url.Trim();
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var link) || link.Scheme != Uri.UriSchemeHttps)
+                throw new FriendlyException("The link for \"" + spec.DisplayName + "\" must start with https://.",
+                    "A plain http:// download could be swapped for something harmful on the way. Ask the server owner to fix the link in cardboardbox.json.");
             var name = spec.File;
             if (string.IsNullOrWhiteSpace(name)) name = Uri.UnescapeDataString(new Uri(url).Segments.Last());
             if (!name.EndsWith(".jar", StringComparison.OrdinalIgnoreCase)) name += ".jar";
@@ -228,9 +231,10 @@ namespace CardboardBox.Core
 
         private static string SafeFileName(string name)
         {
-            name = Path.GetFileName(name ?? "addon.jar");
+            name = Path.GetFileName((name ?? "addon.jar").Replace('/', '\\'));
             foreach (var c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
-            return name.Length == 0 ? "addon.jar" : name;
+            name = name.Trim().TrimEnd('.');
+            return name.Length == 0 || name.StartsWith(".") ? "addon.jar" : name;
         }
     }
 }
